@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Query
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -6,10 +6,9 @@ import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import List
+from typing import List, Optional, Literal
 import uuid
 from datetime import datetime, timezone
-
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -19,54 +18,280 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+# Razorpay (optional — only active if keys present)
+RAZORPAY_KEY_ID = os.environ.get('RAZORPAY_KEY_ID', '').strip()
+RAZORPAY_KEY_SECRET = os.environ.get('RAZORPAY_KEY_SECRET', '').strip()
+razorpay_client = None
+if RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET:
+    try:
+        import razorpay
+        razorpay_client = razorpay.Client(auth=(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET))
+    except Exception:
+        razorpay_client = None
 
-# Create a router with the /api prefix
+app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
+# ============ MODELS ============
+
+class Customer(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    customer_id: str  # phone no. or vehicle reg — used as the primary lookup key
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    vehicle_reg: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
+class CustomerCreate(BaseModel):
+    customer_id: str
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    vehicle_reg: Optional[str] = None
+
+
+class Transaction(BaseModel):
+    """Represents a POS transaction. Field names match the spec exactly."""
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    Customer_ID: str
+    Business_Entity: Literal['Automantra Pitstop', 'Premium Services']
+    Amount: float
+    Payment_Method: Literal['Card (EDC)', 'UPI', 'Split Payment']
+    Status: Literal['Pending', 'Completed', 'Failed'] = 'Pending'
+    Timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    # Split payment breakdown (when applicable)
+    split_card_amount: Optional[float] = None
+    split_upi_amount: Optional[float] = None
+    # Razorpay meta (populated if real gateway used)
+    razorpay_order_id: Optional[str] = None
+    razorpay_payment_id: Optional[str] = None
+
+
+class TransactionCreate(BaseModel):
+    Customer_ID: str
+    Business_Entity: Literal['Automantra Pitstop', 'Premium Services']
+    Amount: float
+    Payment_Method: Literal['Card (EDC)', 'UPI', 'Split Payment']
+    split_card_amount: Optional[float] = None
+    split_upi_amount: Optional[float] = None
+
+
+class TransactionStatusUpdate(BaseModel):
+    Status: Literal['Pending', 'Completed', 'Failed']
+
+
+# ============ HELPERS ============
+
+def _serialize_for_mongo(doc: dict) -> dict:
+    out = dict(doc)
+    if isinstance(out.get('Timestamp'), datetime):
+        out['Timestamp'] = out['Timestamp'].isoformat()
+    if isinstance(out.get('created_at'), datetime):
+        out['created_at'] = out['created_at'].isoformat()
+    return out
+
+
+def _parse_from_mongo(doc: dict) -> dict:
+    out = dict(doc)
+    if isinstance(out.get('Timestamp'), str):
+        try:
+            out['Timestamp'] = datetime.fromisoformat(out['Timestamp'])
+        except Exception:
+            pass
+    if isinstance(out.get('created_at'), str):
+        try:
+            out['created_at'] = datetime.fromisoformat(out['created_at'])
+        except Exception:
+            pass
+    return out
+
+
+# ============ ROUTES ============
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {
+        "app": "Automantra POS",
+        "razorpay_enabled": razorpay_client is not None,
+    }
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+@api_router.get("/config")
+async def config():
+    return {
+        "razorpay_enabled": razorpay_client is not None,
+        "razorpay_key_id": RAZORPAY_KEY_ID if razorpay_client else None,
+    }
 
-# Include the router in the main app
+
+# ---- Customers ----
+
+@api_router.post("/customers", response_model=Customer)
+async def create_customer(payload: CustomerCreate):
+    existing = await db.customers.find_one({"customer_id": payload.customer_id}, {"_id": 0})
+    if existing:
+        return Customer(**_parse_from_mongo(existing))
+    cust = Customer(**payload.model_dump())
+    await db.customers.insert_one(_serialize_for_mongo(cust.model_dump()))
+    return cust
+
+
+@api_router.get("/customers/{customer_id}", response_model=Customer)
+async def get_customer(customer_id: str):
+    doc = await db.customers.find_one({"customer_id": customer_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return Customer(**_parse_from_mongo(doc))
+
+
+@api_router.get("/customers", response_model=List[Customer])
+async def list_customers(q: Optional[str] = Query(None)):
+    query = {}
+    if q:
+        query = {"customer_id": {"$regex": q, "$options": "i"}}
+    docs = await db.customers.find(query, {"_id": 0}).to_list(500)
+    return [Customer(**_parse_from_mongo(d)) for d in docs]
+
+
+# ---- Transactions ----
+
+@api_router.post("/transactions", response_model=Transaction)
+async def create_transaction(payload: TransactionCreate):
+    if payload.Amount <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be greater than 0")
+
+    # Auto-upsert customer record so every transaction has a customer reference
+    existing_customer = await db.customers.find_one({"customer_id": payload.Customer_ID}, {"_id": 0})
+    if not existing_customer:
+        cust = Customer(customer_id=payload.Customer_ID)
+        await db.customers.insert_one(_serialize_for_mongo(cust.model_dump()))
+
+    tx = Transaction(**payload.model_dump(), Status='Pending')
+    await db.transactions.insert_one(_serialize_for_mongo(tx.model_dump()))
+    return tx
+
+
+@api_router.post("/transactions/{tx_id}/complete", response_model=Transaction)
+async def complete_transaction(tx_id: str):
+    """Mark a transaction as completed. Used by mock mode + by UPI/Split flows after confirmation."""
+    doc = await db.transactions.find_one({"id": tx_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    await db.transactions.update_one({"id": tx_id}, {"$set": {"Status": "Completed"}})
+    doc["Status"] = "Completed"
+    return Transaction(**_parse_from_mongo(doc))
+
+
+@api_router.post("/transactions/{tx_id}/status", response_model=Transaction)
+async def update_transaction_status(tx_id: str, payload: TransactionStatusUpdate):
+    doc = await db.transactions.find_one({"id": tx_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    await db.transactions.update_one({"id": tx_id}, {"$set": {"Status": payload.Status}})
+    doc["Status"] = payload.Status
+    return Transaction(**_parse_from_mongo(doc))
+
+
+@api_router.get("/transactions", response_model=List[Transaction])
+async def list_transactions(
+    customer_id: Optional[str] = Query(None),
+    business_entity: Optional[str] = Query(None),
+    limit: int = Query(200, le=1000),
+):
+    query = {}
+    if customer_id:
+        query["Customer_ID"] = customer_id
+    if business_entity:
+        query["Business_Entity"] = business_entity
+    docs = await db.transactions.find(query, {"_id": 0}).sort("Timestamp", -1).to_list(limit)
+    return [Transaction(**_parse_from_mongo(d)) for d in docs]
+
+
+@api_router.get("/transactions/summary")
+async def transactions_summary():
+    docs = await db.transactions.find({}, {"_id": 0}).to_list(5000)
+    total_amount = sum(float(d.get('Amount', 0)) for d in docs if d.get('Status') == 'Completed')
+    by_entity = {}
+    by_method = {}
+    for d in docs:
+        if d.get('Status') != 'Completed':
+            continue
+        by_entity[d['Business_Entity']] = by_entity.get(d['Business_Entity'], 0) + float(d.get('Amount', 0))
+        by_method[d['Payment_Method']] = by_method.get(d['Payment_Method'], 0) + float(d.get('Amount', 0))
+    return {
+        "count": len(docs),
+        "completed_count": sum(1 for d in docs if d.get('Status') == 'Completed'),
+        "total_collected": round(total_amount, 2),
+        "by_entity": by_entity,
+        "by_method": by_method,
+    }
+
+
+# ---- Razorpay (optional) ----
+
+class RazorpayOrderRequest(BaseModel):
+    transaction_id: str
+
+
+@api_router.post("/razorpay/order")
+async def create_razorpay_order(payload: RazorpayOrderRequest):
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Razorpay is not configured on this server")
+    doc = await db.transactions.find_one({"id": payload.transaction_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    order = razorpay_client.order.create({
+        "amount": int(round(float(doc['Amount']) * 100)),
+        "currency": "INR",
+        "receipt": payload.transaction_id[:40],
+        "payment_capture": 1,
+    })
+    await db.transactions.update_one(
+        {"id": payload.transaction_id},
+        {"$set": {"razorpay_order_id": order["id"]}},
+    )
+    return {"order_id": order["id"], "amount": order["amount"], "currency": order["currency"], "key_id": RAZORPAY_KEY_ID}
+
+
+class RazorpayVerifyRequest(BaseModel):
+    transaction_id: str
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+
+
+@api_router.post("/razorpay/verify")
+async def verify_razorpay(payload: RazorpayVerifyRequest):
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Razorpay is not configured on this server")
+    try:
+        razorpay_client.utility.verify_payment_signature({
+            'razorpay_order_id': payload.razorpay_order_id,
+            'razorpay_payment_id': payload.razorpay_payment_id,
+            'razorpay_signature': payload.razorpay_signature,
+        })
+    except Exception:
+        await db.transactions.update_one(
+            {"id": payload.transaction_id},
+            {"$set": {"Status": "Failed"}},
+        )
+        raise HTTPException(status_code=400, detail="Signature verification failed")
+    await db.transactions.update_one(
+        {"id": payload.transaction_id},
+        {"$set": {
+            "Status": "Completed",
+            "razorpay_order_id": payload.razorpay_order_id,
+            "razorpay_payment_id": payload.razorpay_payment_id,
+        }},
+    )
+    return {"ok": True}
+
+
+# ============ APP ============
+
 app.include_router(api_router)
 
 app.add_middleware(
@@ -77,12 +302,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
 )
 logger = logging.getLogger(__name__)
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
