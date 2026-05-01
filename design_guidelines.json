@@ -1,0 +1,95 @@
+{
+  "theme": "dark",
+  "archetype": "Archetype 2: The Performance Pro (Carbon + Amber)",
+  "global_rules": {
+    "data_testid_requirement": "All interactive and key informational elements MUST include a data-testid attribute (kebab-case, role-based).",
+    "mobile_first": "App is a mobile web app / POS terminal. Layouts must strictly use max-w-md mx-auto for desktop viewing, simulating a mobile device or tablet viewport, taking 100dvh."
+  },
+  "typography": {
+    "fonts": {
+      "headings_and_numbers": "Barlow Condensed",
+      "body": "IBM Plex Sans"
+    },
+    "hierarchy": {
+      "total_due": "text-6xl font-black tracking-tighter",
+      "keypad_numbers": "text-4xl font-medium",
+      "h2": "text-2xl font-bold tracking-tight",
+      "body": "text-base tracking-wide",
+      "labels": "text-xs uppercase tracking-[0.2em] font-bold"
+    }
+  },
+  "colors": {
+    "background": "#0A0A0A",
+    "surface": "#121212",
+    "surface_elevated": "#1A1A1A",
+    "border": "rgba(255, 255, 255, 0.1)",
+    "primary": "#FF7B00",
+    "primary_hover": "#FF9533",
+    "primary_foreground": "#000000",
+    "text_primary": "#FFFFFF",
+    "text_muted": "#8A8A8A",
+    "success": "#00FF66",
+    "destructive": "#FF3333"
+  },
+  "layout_and_spacing": {
+    "container": "w-full max-w-md mx-auto h-[100dvh] flex flex-col bg-[#0A0A0A] overflow-hidden relative border-x border-white/10",
+    "padding": "Generous spacing. Main views use p-6 or p-8.",
+    "touch_targets": "Minimum height for interactive elements is h-16 (64px) to accommodate gloved/greasy hands.",
+    "keypad_grid": "Grid borders pattern. grid grid-cols-3 gap-0. Items have border-r and border-b with border-white/10. Active states use bg-white/5."
+  },
+  "components": {
+    "inputs": {
+      "style": "h-16 bg-[#121212] border border-white/10 text-xl px-6 rounded-none focus:border-[#FF7B00] focus:ring-1 focus:ring-[#FF7B00] transition-all text-white w-full",
+      "usage": "Identity screen phone/vehicle input."
+    },
+    "buttons": {
+      "primary": "h-16 w-full bg-[#FF7B00] text-black font-bold uppercase tracking-widest text-lg rounded-none active:scale-[0.98] transition-transform flex items-center justify-center",
+      "secondary": "h-16 w-full bg-[#121212] border border-white/10 text-white font-medium text-base rounded-none active:scale-[0.98] hover:bg-white/5 flex items-center justify-center gap-2",
+      "keypad": "h-20 flex items-center justify-center text-4xl font-medium active:bg-white/10 transition-colors cursor-pointer text-white"
+    },
+    "entity_toggle": {
+      "style": "Flex container with p-1 bg-[#121212] border border-white/10. Active tab gets bg-[#1A1A1A] border-b-2 border-[#FF7B00] and white text color. Inactive tab gets text-[#8A8A8A]."
+    }
+  },
+  "views": {
+    "step_1_identity": {
+      "layout": "Flex column, centered content. Large input field in the middle. 'Next' button anchored to the bottom. Hidden payment UI.",
+      "elements": ["Header with Garage Branding", "Label: 'Enter Customer Phone No. or Vehicle Reg'", "Input field", "Next Button"]
+    },
+    "step_2_payment": {
+      "layout": "Flex column, taking full height. Header at top, Total Due prominent, Keypad taking middle space, Payment actions at bottom.",
+      "elements": [
+        "Header: 'Payment tagged to: [Customer_ID]'",
+        "Entity Toggle: 'Automantra Pitstop' vs 'Premium Services'",
+        "Total Due Display: Massive text, amber glowing accent.",
+        "Keypad: 0-9 and Backspace/Clear.",
+        "Action Buttons: Grid or stack for 'Pay via Card (EDC)', 'Pay via UPI', 'Split Payment'."
+      ]
+    },
+    "history_screen": {
+      "layout": "Standard list view taking full width of the max-w-md container.",
+      "elements": [
+        "Transaction list items with Customer ID, Entity, Amount, Payment Method, Status, Timestamp.",
+        "High contrast amounts, muted timestamps."
+      ]
+    }
+  },
+  "motion": {
+    "transitions": "Use fast, snappy transitions (duration-75 or duration-150) for a responsive mechanical feel.",
+    "active_states": "Buttons and keypad numbers must provide immediate visual feedback via background color changes or scale (active:scale-95)."
+  },
+  "icons": {
+    "library": "lucide-react",
+    "instructions": "Use lucide-react. Standard icons for Back (ChevronLeft), Card (CreditCard), UPI (Smartphone), Split (SplitSquareHorizontal), History (History), Clear (Delete)."
+  },
+  "instructions_to_main_agent": [
+    "Ensure the application enforces max-w-md mx-auto layout to simulate a POS terminal.",
+    "Implement the UI directly in standard React components using Tailwind CSS.",
+    "Integrate Razorpay strictly following their standard web integration flow.",
+    "Database 'Transactions' must have: Customer_ID, Business_Entity, Amount, Payment_Method, Status, Timestamp.",
+    "Ensure 'Inter' is NOT used for headings. Import and use 'Barlow Condensed' for totals and keypad, 'IBM Plex Sans' for body text via Google Fonts in index.html or global css.",
+    "All buttons, inputs, and major sections must have data-testid attributes.",
+    "Strictly follow the color hex codes provided in these guidelines. Do not use default Tailwind blue or gray.",
+    "Implement the numerical keypad manually using CSS grids to ensure it updates the 'Total Due' state correctly."
+  ]
+}
