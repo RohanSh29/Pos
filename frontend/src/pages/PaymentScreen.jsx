@@ -26,6 +26,16 @@ const formatINR = (n) =>
         maximumFractionDigits: 2,
     }).format(Number(n || 0));
 
+// Formats the raw keypad input string preserving what the user typed
+// (keeps trailing zeros after decimal, adds Indian comma grouping to integer part).
+const formatAmountStr = (s) => {
+    if (!s) return "0";
+    const [intPart, decPart] = s.split(".");
+    const intNum = parseInt(intPart || "0", 10);
+    const grouped = new Intl.NumberFormat("en-IN").format(isNaN(intNum) ? 0 : intNum);
+    return decPart !== undefined ? `${grouped}.${decPart}` : grouped;
+};
+
 export default function PaymentScreen() {
     const location = useLocation();
     const navigate = useNavigate();
@@ -284,7 +294,7 @@ export default function PaymentScreen() {
                     <span className="text-[#FF7B00] text-4xl align-top mr-1 font-bold">
                         ₹
                     </span>
-                    {formatINR(amountNum)}
+                    {formatAmountStr(amountStr)}
                 </div>
                 <div className="amber-divider mt-3" />
             </div>
