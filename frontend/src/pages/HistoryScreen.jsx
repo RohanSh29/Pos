@@ -57,49 +57,51 @@ export default function HistoryScreen() {
     return (
         <section
             data-testid="history-screen"
-            className="flex-1 flex flex-col"
+            className="flex-1 flex flex-col px-8 lg:px-12 py-8"
         >
             {/* Summary */}
-            <div className="px-5 pt-5 pb-4 border-b border-white/10">
+            <div className="pb-6 border-b border-white/10">
                 <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.3em] font-bold text-[#FF7B00] mb-2">
                     <BadgeIndianRupee className="h-3.5 w-3.5" />
                     Collections
                 </div>
-                <div
-                    className="font-display text-5xl font-black tracking-tight text-white amber-glow"
-                    data-testid="history-total"
-                >
-                    ₹ {formatINR(summary?.total_collected || 0)}
-                </div>
-                <div className="grid grid-cols-3 gap-3 mt-4">
-                    <SummaryTile
-                        label="Txns"
-                        value={summary?.count ?? 0}
-                        testId="summary-count"
-                    />
-                    <SummaryTile
-                        label="Completed"
-                        value={summary?.completed_count ?? 0}
-                        testId="summary-completed"
-                    />
-                    <SummaryTile
-                        label="Avg ₹"
-                        value={
-                            summary?.completed_count
-                                ? Math.round(
-                                      summary.total_collected /
-                                          summary.completed_count
-                                  )
-                                : 0
-                        }
-                        testId="summary-avg"
-                    />
+                <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
+                    <div
+                        className="font-display text-6xl lg:text-7xl font-black tracking-tight text-white amber-glow"
+                        data-testid="history-total"
+                    >
+                        ₹ {formatINR(summary?.total_collected || 0)}
+                    </div>
+                    <div className="grid grid-cols-3 gap-3 lg:w-[480px]">
+                        <SummaryTile
+                            label="Txns"
+                            value={summary?.count ?? 0}
+                            testId="summary-count"
+                        />
+                        <SummaryTile
+                            label="Completed"
+                            value={summary?.completed_count ?? 0}
+                            testId="summary-completed"
+                        />
+                        <SummaryTile
+                            label="Avg ₹"
+                            value={
+                                summary?.completed_count
+                                    ? Math.round(
+                                          summary.total_collected /
+                                              summary.completed_count,
+                                      )
+                                    : 0
+                            }
+                            testId="summary-avg"
+                        />
+                    </div>
                 </div>
             </div>
 
             {/* Filter */}
             <div
-                className="flex p-1 m-5 bg-[#121212] border border-white/10"
+                className="flex p-1 my-6 bg-[#121212] border border-white/10 max-w-2xl"
                 data-testid="history-filter"
             >
                 {ENTITIES.map((e) => {
@@ -109,7 +111,7 @@ export default function HistoryScreen() {
                             key={e}
                             onClick={() => setFilter(e)}
                             data-testid={`filter-${e.toLowerCase().replace(/\s+/g, "-")}`}
-                            className={`flex-1 h-9 text-[10px] uppercase font-bold tracking-[0.2em] transition-colors ${
+                            className={`flex-1 h-10 text-[10px] uppercase font-bold tracking-[0.2em] transition-colors ${
                                 active
                                     ? "bg-[#1A1A1A] text-white border-b-2 border-[#FF7B00]"
                                     : "text-[#8A8A8A] hover:text-white"
@@ -123,7 +125,7 @@ export default function HistoryScreen() {
 
             {/* List */}
             <div
-                className="flex-1 overflow-y-auto pb-5"
+                className="flex-1 overflow-y-auto pb-5 -mx-8 lg:-mx-12"
                 data-testid="history-list"
             >
                 {loading && (
@@ -151,25 +153,25 @@ export default function HistoryScreen() {
                             <div
                                 key={t.id}
                                 data-testid={`history-item-${idx}`}
-                                className="flex items-center gap-3 px-5 py-4 border-b border-white/5 hover:bg-white/[0.02]"
+                                className="flex items-center gap-5 px-8 lg:px-12 py-4 border-b border-white/5 hover:bg-white/[0.02]"
                             >
-                                <div className="h-10 w-10 flex items-center justify-center bg-[#121212] border border-white/10 shrink-0">
-                                    <Icon className="h-4 w-4 text-[#FF7B00]" />
+                                <div className="h-12 w-12 flex items-center justify-center bg-[#121212] border border-white/10 shrink-0">
+                                    <Icon className="h-5 w-5 text-[#FF7B00]" />
                                 </div>
-                                <div className="flex-1 min-w-0">
-                                    <div className="font-display font-bold text-white text-sm truncate">
+                                <div className="flex-1 min-w-0 grid grid-cols-1 md:grid-cols-3 gap-2 md:items-center">
+                                    <div className="font-display font-bold text-white text-base truncate">
                                         {t.Customer_ID}
                                     </div>
-                                    <div className="text-[10px] uppercase tracking-[0.25em] text-[#8A8A8A] mt-0.5 truncate">
+                                    <div className="text-[10px] uppercase tracking-[0.25em] text-[#8A8A8A] truncate">
                                         {t.Business_Entity} ·{" "}
                                         {t.Payment_Method}
                                     </div>
-                                    <div className="font-mono-tabular text-[10px] text-[#555] mt-1">
+                                    <div className="font-mono-tabular text-[11px] text-[#555]">
                                         {ts.toLocaleString()}
                                     </div>
                                 </div>
                                 <div className="flex flex-col items-end gap-1 shrink-0">
-                                    <div className="font-display text-xl font-black text-white">
+                                    <div className="font-display text-2xl font-black text-white">
                                         ₹{formatINR(t.Amount)}
                                     </div>
                                     <div

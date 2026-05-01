@@ -5,7 +5,6 @@ import {
     Smartphone,
     SplitSquareHorizontal,
     Delete,
-    CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -26,13 +25,13 @@ const formatINR = (n) =>
         maximumFractionDigits: 2,
     }).format(Number(n || 0));
 
-// Formats the raw keypad input string preserving what the user typed
-// (keeps trailing zeros after decimal, adds Indian comma grouping to integer part).
 const formatAmountStr = (s) => {
     if (!s) return "0";
     const [intPart, decPart] = s.split(".");
     const intNum = parseInt(intPart || "0", 10);
-    const grouped = new Intl.NumberFormat("en-IN").format(isNaN(intNum) ? 0 : intNum);
+    const grouped = new Intl.NumberFormat("en-IN").format(
+        isNaN(intNum) ? 0 : intNum,
+    );
     return decPart !== undefined ? `${grouped}.${decPart}` : grouped;
 };
 
@@ -66,7 +65,6 @@ export default function PaymentScreen() {
     }, []);
 
     useEffect(() => {
-        // Load razorpay script lazily
         if (razorpayEnabled && !window.Razorpay) {
             const s = document.createElement("script");
             s.src = "https://checkout.razorpay.com/v1/checkout.js";
@@ -91,11 +89,8 @@ export default function PaymentScreen() {
                 if (prev.includes(".")) return prev;
                 return prev + ".";
             }
-            // digit
             if (prev === "0") return key;
-            // prevent overly long amounts
             if (prev.replace(".", "").length >= 9) return prev;
-            // restrict to 2 decimals
             if (prev.includes(".")) {
                 const [, dec] = prev.split(".");
                 if ((dec || "").length >= 2) return prev;
@@ -127,7 +122,6 @@ export default function PaymentScreen() {
         setProcessing(true);
         try {
             const tx = await recordTransaction("Card (EDC)");
-            // EDC is a manual terminal swipe — mark as completed on operator confirmation.
             await completeTransaction(tx.id);
             setSuccess({ ...tx, Status: "Completed" });
         } catch (e) {
@@ -175,7 +169,6 @@ export default function PaymentScreen() {
                 });
                 rzp.open();
             } else {
-                // Mock mode — mark completed
                 await completeTransaction(tx.id);
                 setSuccess({ ...tx, Status: "Completed" });
             }
@@ -232,142 +225,156 @@ export default function PaymentScreen() {
     return (
         <section
             data-testid="payment-screen"
-            className="flex-1 flex flex-col"
+            className="flex-1 grid grid-cols-1 lg:grid-cols-[1.1fr_1fr] gap-0"
         >
-            {/* Customer tag */}
-            <div
-                data-testid="customer-tag"
-                className="px-5 py-3 flex items-center justify-between border-b border-white/10 bg-[#0f0f0f]"
-            >
-                <div className="text-[10px] uppercase tracking-[0.3em] text-[#8A8A8A]">
-                    Payment tagged to
-                </div>
+            {/* LEFT: customer + entity + total + actions */}
+            <div className="flex flex-col px-8 lg:px-12 py-8 lg:py-10 gap-7 lg:border-r lg:border-white/10">
+                {/* Customer tag */}
                 <div
-                    className="font-display font-bold text-white text-base tracking-wider"
-                    data-testid="customer-id-display"
+                    data-testid="customer-tag"
+                    className="flex items-center justify-between border border-white/10 bg-[#0f0f0f] px-5 h-14"
                 >
-                    {customerId}
+                    <div className="text-[10px] uppercase tracking-[0.3em] text-[#8A8A8A]">
+                        Payment tagged to
+                    </div>
+                    <div
+                        className="font-display font-bold text-white text-lg tracking-wider"
+                        data-testid="customer-id-display"
+                    >
+                        {customerId}
+                    </div>
+                </div>
+
+                {/* Entity toggle */}
+                <div>
+                    <div className="text-[10px] uppercase tracking-[0.3em] text-[#8A8A8A] mb-2">
+                        Business Entity
+                    </div>
+                    <div
+                        className="flex p-1 bg-[#121212] border border-white/10"
+                        data-testid="entity-toggle"
+                        role="tablist"
+                    >
+                        {ENTITIES.map((opt) => {
+                            const active = entity === opt;
+                            return (
+                                <button
+                                    key={opt}
+                                    role="tab"
+                                    aria-selected={active}
+                                    data-testid={`entity-${opt.toLowerCase().replace(/\s+/g, "-")}`}
+                                    onClick={() => setEntity(opt)}
+                                    className={`flex-1 h-12 text-xs uppercase font-bold tracking-[0.2em] transition-colors ${
+                                        active
+                                            ? "bg-[#1A1A1A] text-white border-b-2 border-[#FF7B00]"
+                                            : "text-[#8A8A8A] hover:text-white"
+                                    }`}
+                                >
+                                    {opt}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                {/* Total Due */}
+                <div>
+                    <div className="text-[10px] uppercase tracking-[0.3em] text-[#8A8A8A]">
+                        Total Due
+                    </div>
+                    <div
+                        data-testid="total-due-display"
+                        className="font-display text-7xl lg:text-8xl font-black tracking-tighter text-white amber-glow mt-2 leading-none break-all"
+                    >
+                        <span className="text-[#FF7B00] text-5xl align-top mr-2 font-bold">
+                            ₹
+                        </span>
+                        {formatAmountStr(amountStr)}
+                    </div>
+                    <div className="amber-divider mt-4" />
+                </div>
+
+                {/* Action buttons */}
+                <div className="flex flex-col gap-3 mt-auto">
+                    <button
+                        data-testid="pay-card-button"
+                        onClick={handleCardEDC}
+                        disabled={processing}
+                        className="h-16 w-full bg-[#FF7B00] text-black font-display font-black text-lg uppercase tracking-[0.2em] flex items-center justify-center gap-3 active:scale-[0.98] transition-transform disabled:opacity-60"
+                    >
+                        <CreditCard className="h-5 w-5" strokeWidth={2.5} />
+                        Pay via Card (EDC)
+                    </button>
+                    <div className="grid grid-cols-2 gap-3">
+                        <button
+                            data-testid="pay-upi-button"
+                            onClick={handleUPI}
+                            disabled={processing}
+                            className="h-16 bg-[#121212] border border-white/10 text-white font-display font-bold text-base uppercase tracking-[0.15em] flex items-center justify-center gap-2 hover:bg-white/5 active:scale-[0.98] transition disabled:opacity-60"
+                        >
+                            <Smartphone className="h-5 w-5 text-[#FF7B00]" />
+                            Pay via UPI
+                        </button>
+                        <button
+                            data-testid="pay-split-button"
+                            onClick={handleSplit}
+                            disabled={processing}
+                            className="h-16 bg-[#121212] border border-white/10 text-white font-display font-bold text-base uppercase tracking-[0.15em] flex items-center justify-center gap-2 hover:bg-white/5 active:scale-[0.98] transition disabled:opacity-60"
+                        >
+                            <SplitSquareHorizontal
+                                className="h-5 w-5 text-[#FF7B00]"
+                            />
+                            Split Payment
+                        </button>
+                    </div>
+                    {!razorpayEnabled && (
+                        <div
+                            data-testid="mock-mode-notice"
+                            className="text-[10px] text-[#8A8A8A] uppercase tracking-[0.25em] text-center pt-1"
+                        >
+                            Mock mode · Razorpay keys not configured
+                        </div>
+                    )}
                 </div>
             </div>
 
-            {/* Entity toggle */}
-            <div className="px-5 pt-4">
-                <div className="text-[10px] uppercase tracking-[0.3em] text-[#8A8A8A] mb-2">
-                    Business Entity
+            {/* RIGHT: Keypad */}
+            <div className="flex flex-col">
+                <div className="px-8 lg:px-12 pt-8 lg:pt-10 pb-3 flex items-center justify-between border-t lg:border-t-0 border-white/10">
+                    <div className="text-[10px] uppercase tracking-[0.3em] text-[#8A8A8A]">
+                        Numerical Keypad
+                    </div>
+                    <button
+                        data-testid="keypad-clear"
+                        onClick={() => pressKey("clear")}
+                        className="text-[10px] uppercase tracking-[0.25em] font-bold text-[#FF7B00] hover:text-[#FF9533] transition"
+                    >
+                        Clear
+                    </button>
                 </div>
                 <div
-                    className="flex p-1 bg-[#121212] border border-white/10"
-                    data-testid="entity-toggle"
-                    role="tablist"
+                    className="grid grid-cols-3 flex-1 border-t border-white/10"
+                    data-testid="keypad"
                 >
-                    {ENTITIES.map((opt) => {
-                        const active = entity === opt;
+                    {keypadKeys.map((k) => {
+                        const label =
+                            k === "back" ? <Delete className="h-8 w-8" /> : k;
+                        const testIdKey =
+                            k === "back" ? "backspace" : k === "." ? "dot" : k;
                         return (
                             <button
-                                key={opt}
-                                role="tab"
-                                aria-selected={active}
-                                data-testid={`entity-${opt.toLowerCase().replace(/\s+/g, "-")}`}
-                                onClick={() => setEntity(opt)}
-                                className={`flex-1 h-11 text-xs uppercase font-bold tracking-[0.2em] transition-colors ${
-                                    active
-                                        ? "bg-[#1A1A1A] text-white border-b-2 border-[#FF7B00]"
-                                        : "text-[#8A8A8A] hover:text-white"
+                                key={k}
+                                data-testid={`keypad-${testIdKey}`}
+                                onClick={() => pressKey(k)}
+                                className={`keypad-cell min-h-24 flex items-center justify-center text-5xl lg:text-6xl font-display font-medium text-white active:bg-[#FF7B00]/20 hover:bg-white/5 transition-colors ${
+                                    k === "back" ? "text-[#FF7B00]" : ""
                                 }`}
                             >
-                                {opt}
+                                {label}
                             </button>
                         );
                     })}
                 </div>
-            </div>
-
-            {/* Total Due */}
-            <div className="px-5 pt-6 pb-4">
-                <div className="text-[10px] uppercase tracking-[0.3em] text-[#8A8A8A]">
-                    Total Due
-                </div>
-                <div
-                    data-testid="total-due-display"
-                    className="font-display text-6xl font-black tracking-tighter text-white amber-glow mt-1 leading-none"
-                >
-                    <span className="text-[#FF7B00] text-4xl align-top mr-1 font-bold">
-                        ₹
-                    </span>
-                    {formatAmountStr(amountStr)}
-                </div>
-                <div className="amber-divider mt-3" />
-            </div>
-
-            {/* Keypad */}
-            <div
-                className="grid grid-cols-3 border-t border-white/10"
-                data-testid="keypad"
-            >
-                {keypadKeys.map((k) => {
-                    const label =
-                        k === "back" ? (
-                            <Delete className="h-6 w-6" />
-                        ) : k;
-                    const testIdKey = k === "back" ? "backspace" : k === "." ? "dot" : k;
-                    return (
-                        <button
-                            key={k}
-                            data-testid={`keypad-${testIdKey}`}
-                            onClick={() => pressKey(k)}
-                            className={`keypad-cell h-16 flex items-center justify-center text-3xl font-display font-medium text-white active:bg-[#FF7B00]/20 hover:bg-white/5 transition-colors ${
-                                k === "back" ? "text-[#FF7B00]" : ""
-                            }`}
-                        >
-                            {label}
-                        </button>
-                    );
-                })}
-            </div>
-
-            {/* Action buttons */}
-            <div className="p-5 flex flex-col gap-3 border-t border-white/10 bg-[#0a0a0a]">
-                <button
-                    data-testid="pay-card-button"
-                    onClick={handleCardEDC}
-                    disabled={processing}
-                    className="h-16 w-full bg-[#FF7B00] text-black font-display font-black text-lg uppercase tracking-[0.2em] flex items-center justify-center gap-3 active:scale-[0.98] transition-transform disabled:opacity-60"
-                >
-                    <CreditCard className="h-5 w-5" strokeWidth={2.5} />
-                    Pay via Card (EDC)
-                </button>
-
-                <div className="grid grid-cols-2 gap-3">
-                    <button
-                        data-testid="pay-upi-button"
-                        onClick={handleUPI}
-                        disabled={processing}
-                        className="h-16 bg-[#121212] border border-white/10 text-white font-display font-bold text-base uppercase tracking-[0.15em] flex items-center justify-center gap-2 hover:bg-white/5 active:scale-[0.98] transition disabled:opacity-60"
-                    >
-                        <Smartphone className="h-5 w-5 text-[#FF7B00]" />
-                        UPI
-                    </button>
-                    <button
-                        data-testid="pay-split-button"
-                        onClick={handleSplit}
-                        disabled={processing}
-                        className="h-16 bg-[#121212] border border-white/10 text-white font-display font-bold text-base uppercase tracking-[0.15em] flex items-center justify-center gap-2 hover:bg-white/5 active:scale-[0.98] transition disabled:opacity-60"
-                    >
-                        <SplitSquareHorizontal
-                            className="h-5 w-5 text-[#FF7B00]"
-                        />
-                        Split
-                    </button>
-                </div>
-
-                {!razorpayEnabled && (
-                    <div
-                        data-testid="mock-mode-notice"
-                        className="text-[10px] text-[#8A8A8A] uppercase tracking-[0.25em] text-center pt-1"
-                    >
-                        Mock mode · Razorpay keys not configured
-                    </div>
-                )}
             </div>
 
             <SplitPaymentDialog
@@ -376,10 +383,7 @@ export default function PaymentScreen() {
                 onClose={() => setSplitOpen(false)}
                 onConfirm={onSplitConfirm}
             />
-            <SuccessDialog
-                tx={success}
-                onClose={resetForNext}
-            />
+            <SuccessDialog tx={success} onClose={resetForNext} />
         </section>
     );
 }
