@@ -51,7 +51,7 @@ export default function PosShell({ children }) {
                     <button
                         data-testid="history-nav-button"
                         onClick={() => navigate(onHistory ? "/" : "/history")}
-                        className="h-9 px-3 flex items-center gap-2 border border-white/10 hover:bg-white/5 active:scale-95 transition"
+                        className={`h-9 px-3 flex items-center gap-2 border border-white/10 hover:bg-white/5 active:scale-95 transition ${onIdentity ? "hidden" : ""}`}
                     >
                         <History className="h-4 w-4 text-[#FF7B00]" />
                         <span className="text-xs uppercase tracking-[0.2em] font-bold text-white">

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, CircleAlert } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { lookupCustomer } from "@/lib/api";
 
@@ -36,31 +36,18 @@ export default function IdentityScreen() {
     return (
         <section
             data-testid="identity-screen"
-            className="flex-1 flex flex-col px-6 pt-10 pb-8"
+            className="flex-1 flex flex-col px-6 pt-12 pb-8"
         >
-            {/* Workshop markers */}
-            <div className="flex items-center gap-3 mb-8">
-                <div className="h-[2px] w-10 bg-[#FF7B00]" />
-                <span className="text-[10px] font-bold uppercase tracking-[0.35em] text-[#FF7B00]">
-                    Bay Intake
-                </span>
-                <div className="flex-1 amber-divider opacity-40" />
-            </div>
-
             <h1
                 data-testid="identity-title"
-                className="font-display text-5xl leading-[0.9] font-black uppercase text-white mb-2"
+                className="font-display text-5xl leading-[0.9] font-black uppercase text-white mb-10"
             >
                 Tag the
                 <br />
                 <span className="text-[#FF7B00]">Customer.</span>
             </h1>
-            <p className="text-sm text-[#8A8A8A] tracking-wide mb-10 leading-relaxed">
-                Scan or enter the identifier tied to the work order. Every
-                paisa we collect gets attributed here.
-            </p>
 
-            <form onSubmit={handleNext} className="flex flex-col gap-5 flex-1">
+            <form onSubmit={handleNext} className="flex flex-col gap-4 flex-1">
                 <label
                     htmlFor="identity-input"
                     className="text-[10px] font-bold uppercase tracking-[0.3em] text-[#8A8A8A]"
@@ -75,29 +62,11 @@ export default function IdentityScreen() {
                         data-testid="identity-input"
                         value={value}
                         onChange={(e) => setValue(e.target.value)}
-                        placeholder="+91 · 98XXXXXX00  /  MH12AB1234"
+                        placeholder="+91 98XXXXXX00 / MH12AB1234"
                         autoComplete="off"
                         spellCheck="false"
                         className="w-full h-20 bg-[#121212] border border-white/10 text-2xl font-display font-semibold tracking-wider px-6 text-white placeholder:text-[#555] focus:outline-none focus:border-[#FF7B00] focus:ring-0 focus:shadow-[0_0_0_1px_#FF7B00] uppercase"
                     />
-                    <div className="absolute -top-2 left-4 bg-[#0a0a0a] px-2 text-[9px] font-bold tracking-[0.3em] uppercase text-[#FF7B00]">
-                        ID · {value.length.toString().padStart(2, "0")}
-                    </div>
-                </div>
-
-                <div
-                    className="flex items-start gap-2 text-xs text-[#8A8A8A] leading-relaxed"
-                    data-testid="identity-hint"
-                >
-                    <CircleAlert className="h-4 w-4 text-[#FF7B00] shrink-0 mt-0.5" />
-                    <span>
-                        Use the registered phone for new walk-ins, or the
-                        vehicle plate (e.g.{" "}
-                        <span className="font-mono-tabular text-white">
-                            KA01MH4289
-                        </span>
-                        ) for recurring customers.
-                    </span>
                 </div>
 
                 <div className="flex-1" />
