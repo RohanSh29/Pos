@@ -550,6 +550,248 @@ async def razorpay_webhook(request: Request):
     return {"ok": True}
 
 
+# ---- Gupshup WhatsApp integration ----
+
+import httpx as _httpx
+import json as _json_gs
+
+GUPSHUP_API_KEY = os.environ.get('GUPSHUP_API_KEY', '').strip()
+GUPSHUP_APP_NAME = os.environ.get('GUPSHUP_APP_NAME', '').strip()
+GUPSHUP_BOT_PHONE = os.environ.get('GUPSHUP_BOT_PHONE', '').strip()
+PERSONAL_PHONE = os.environ.get('PERSONAL_PHONE', '').strip()
+ACCOUNTANT_PHONE = os.environ.get('ACCOUNTANT_PHONE', '').strip()
+
+GUPSHUP_SEND_URL = "https://api.gupshup.io/sm/api/v1/msg"
+
+_PAY_RE = _re.compile(
+    r'^\s*pay\s+(?:₹|rs\.?\s*|inr\s*)?([\d,]+(?:\.\d+)?)\s+to\s+(.+?)\s*$',
+    _re.IGNORECASE,
+)
+
+
+def _normalize_phone(value: str) -> str:
+    """Normalize to digits-only E.164 without '+' (e.g., '919119311458')."""
+    if not value:
+        return ""
+    digits = _re.sub(r'[^\d]', '', value)
+    # If it starts with a 10-digit Indian number, prefix '91'
+    if len(digits) == 10:
+        digits = "91" + digits
+    return digits
+
+
+def _parse_pay_command(text: str):
+    """Returns (amount: float, vendor: str) or None."""
+    if not text:
+        return None
+    m = _PAY_RE.match(text)
+    if not m:
+        return None
+    raw_amount = m.group(1).replace(",", "")
+    try:
+        amount = float(raw_amount)
+    except ValueError:
+        return None
+    vendor = m.group(2).strip().strip(".").strip()
+    if not vendor or amount <= 0:
+        return None
+    return amount, vendor
+
+
+async def _gupshup_send_text(destination: str, text: str) -> dict:
+    """Send a plain-text WhatsApp message via Gupshup. Returns Gupshup JSON
+    (or {'error': ...}).
+
+    Docs: https://docs.gupshup.io/reference/send-message
+    Endpoint: POST https://api.gupshup.io/sm/api/v1/msg
+    """
+    if not (GUPSHUP_API_KEY and GUPSHUP_BOT_PHONE):
+        return {"error": "Gupshup is not configured (missing GUPSHUP_API_KEY or GUPSHUP_BOT_PHONE)"}
+    dest = _normalize_phone(destination)
+    if not dest:
+        return {"error": "invalid destination"}
+    form = {
+        "channel": "whatsapp",
+        "source": _normalize_phone(GUPSHUP_BOT_PHONE),
+        "destination": dest,
+        "message": _json_gs.dumps({"type": "text", "text": text}),
+    }
+    if GUPSHUP_APP_NAME:
+        form["src.name"] = GUPSHUP_APP_NAME
+    headers = {
+        "apikey": GUPSHUP_API_KEY,
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    try:
+        async with _httpx.AsyncClient(timeout=15) as hc:
+            resp = await hc.post(GUPSHUP_SEND_URL, data=form, headers=headers)
+        try:
+            body = resp.json()
+        except Exception:
+            body = {"raw": resp.text}
+        body["_http_status"] = resp.status_code
+        return body
+    except Exception as exc:
+        return {"error": f"gupshup request failed: {exc}"}
+
+
+class WhatsappApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    accountant_phone: str
+    vendor: str
+    amount: float
+    raw_text: str
+    status: Literal['pending', 'approved', 'rejected'] = 'pending'
+    approval_reply_from: Optional[str] = None
+    approval_reply_text: Optional[str] = None
+    gupshup_send_response: Optional[dict] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    responded_at: Optional[datetime] = None
+
+
+@api_router.get("/whatsapp/config")
+async def whatsapp_config():
+    """Report which env vars are set (without revealing secrets)."""
+    return {
+        "gupshup_configured": bool(GUPSHUP_API_KEY and GUPSHUP_BOT_PHONE),
+        "app_name": GUPSHUP_APP_NAME or None,
+        "bot_phone": _normalize_phone(GUPSHUP_BOT_PHONE) or None,
+        "personal_phone": _normalize_phone(PERSONAL_PHONE) or None,
+        "accountant_phone": _normalize_phone(ACCOUNTANT_PHONE) or None,
+    }
+
+
+@api_router.post("/whatsapp-webhook")
+async def whatsapp_webhook(request: Request):
+    """Gupshup inbound webhook.
+
+    Expected payload shapes:
+      - message:   { type: "message", payload: { type: "text", payload: {text}, sender: {phone} } }
+      - user-event / message-event: forwarded but ignored.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": True, "ignored": "invalid_json"}
+
+    # Always log the raw event for debugging
+    await db.whatsapp_events.insert_one({
+        "id": str(uuid.uuid4()),
+        "received_at": datetime.now(timezone.utc).isoformat(),
+        "body": body,
+    })
+
+    if not isinstance(body, dict):
+        return {"ok": True}
+
+    if body.get("type") != "message":
+        return {"ok": True, "ignored": body.get("type")}
+
+    payload = body.get("payload") or {}
+    if payload.get("type") != "text":
+        return {"ok": True, "ignored_subtype": payload.get("type")}
+
+    inner = payload.get("payload") or {}
+    text = (inner.get("text") or "").strip()
+    sender = payload.get("sender") or {}
+    sender_phone = _normalize_phone(sender.get("phone", ""))
+
+    accountant = _normalize_phone(ACCOUNTANT_PHONE)
+    personal = _normalize_phone(PERSONAL_PHONE)
+
+    # Branch 1: message from accountant → parse "Pay ..."
+    if accountant and sender_phone == accountant:
+        parsed = _parse_pay_command(text)
+        if not parsed:
+            return {"ok": True, "skipped": "not a pay command"}
+        amount, vendor = parsed
+
+        approval = WhatsappApprovalRequest(
+            accountant_phone=sender_phone,
+            vendor=vendor,
+            amount=amount,
+            raw_text=text,
+        )
+
+        out_text = f"Approval Request: 🟢 Pay ₹{amount:g} to {vendor}. Reply YES to execute."
+        send_resp = await _gupshup_send_text(personal or "", out_text) if personal else {"error": "PERSONAL_PHONE not configured"}
+
+        approval_dict = approval.model_dump()
+        approval_dict["gupshup_send_response"] = send_resp
+        # Serialize datetime for Mongo
+        approval_dict["created_at"] = approval_dict["created_at"].isoformat()
+        await db.whatsapp_approvals.insert_one(approval_dict)
+
+        return {
+            "ok": True,
+            "parsed": {"amount": amount, "vendor": vendor},
+            "outgoing": send_resp,
+            "approval_id": approval.id,
+        }
+
+    # Branch 2: reply from owner (personal phone) → YES/NO handling
+    if personal and sender_phone == personal and text.upper().strip() in ("YES", "Y", "NO", "N"):
+        decision = "approved" if text.upper().strip() in ("YES", "Y") else "rejected"
+        # Find the newest pending approval
+        latest = await db.whatsapp_approvals.find_one(
+            {"status": "pending"},
+            {"_id": 0},
+            sort=[("created_at", -1)],
+        )
+        if latest:
+            await db.whatsapp_approvals.update_one(
+                {"id": latest["id"]},
+                {"$set": {
+                    "status": decision,
+                    "approval_reply_from": sender_phone,
+                    "approval_reply_text": text,
+                    "responded_at": datetime.now(timezone.utc).isoformat(),
+                }},
+            )
+            # Confirmation ping back
+            if decision == "approved":
+                ack = f"Got it. Approved: ₹{latest['amount']:g} to {latest['vendor']}. (Execution not wired yet.)"
+            else:
+                ack = f"Cancelled: ₹{latest['amount']:g} to {latest['vendor']}."
+            await _gupshup_send_text(sender_phone, ack)
+            return {"ok": True, "decision": decision, "approval_id": latest["id"]}
+        return {"ok": True, "skipped": "no pending approval"}
+
+    return {"ok": True, "skipped": "sender not allowlisted"}
+
+
+@api_router.get("/whatsapp-approvals", response_model=List[WhatsappApprovalRequest])
+async def list_whatsapp_approvals(limit: int = Query(50, le=500)):
+    docs = await db.whatsapp_approvals.find({}, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    out = []
+    for d in docs:
+        # parse dates
+        for k in ("created_at", "responded_at"):
+            v = d.get(k)
+            if isinstance(v, str):
+                try:
+                    d[k] = datetime.fromisoformat(v)
+                except Exception:
+                    pass
+        out.append(WhatsappApprovalRequest(**d))
+    return out
+
+
+class WhatsappTestSend(BaseModel):
+    to: str
+    text: str
+
+
+@api_router.post("/whatsapp-test-send")
+async def whatsapp_test_send(payload: WhatsappTestSend):
+    """Dev helper: send a text from the bot to an arbitrary number so you can
+    verify your Gupshup key/app/source setup without waiting for the accountant
+    to message in."""
+    resp = await _gupshup_send_text(payload.to, payload.text)
+    return {"ok": True, "response": resp}
+
+
 # ============ APP ============
 
 app.include_router(api_router)
