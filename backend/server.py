@@ -666,16 +666,19 @@ async def whatsapp_config():
 async def whatsapp_webhook(request: Request):
     """Gupshup inbound webhook.
 
-    Expected payload shapes:
-      - message:   { type: "message", payload: { type: "text", payload: {text}, sender: {phone} } }
-      - user-event / message-event: forwarded but ignored.
+    Handles TWO payload shapes Gupshup may send:
+    1) Legacy Gupshup shape:
+       { type:"message", payload:{ type:"text", payload:{text}, sender:{phone} } }
+    2) Meta WhatsApp Cloud API shape (used by Gupshup's newer /wa/api platform):
+       { entry:[{ changes:[{ field:"messages",
+          value:{ contacts:[{wa_id}], messages:[{from, text:{body}, type:"text"}] } }]}]}
     """
     try:
         body = await request.json()
     except Exception:
         return {"ok": True, "ignored": "invalid_json"}
 
-    # Always log the raw event for debugging
+    # Always log the raw event
     await db.whatsapp_events.insert_one({
         "id": str(uuid.uuid4()),
         "received_at": datetime.now(timezone.utc).isoformat(),
@@ -685,26 +688,43 @@ async def whatsapp_webhook(request: Request):
     if not isinstance(body, dict):
         return {"ok": True}
 
-    if body.get("type") != "message":
-        return {"ok": True, "ignored": body.get("type")}
+    # --- Extract text + sender phone from either payload shape -----------------
+    text = ""
+    sender_phone = ""
 
-    payload = body.get("payload") or {}
-    if payload.get("type") != "text":
-        return {"ok": True, "ignored_subtype": payload.get("type")}
+    # Shape 2: Meta Cloud API (check first since it's the current Gupshup default)
+    if isinstance(body.get("entry"), list) and body["entry"]:
+        try:
+            changes = body["entry"][0].get("changes") or []
+            if changes:
+                value = changes[0].get("value") or {}
+                msgs = value.get("messages") or []
+                if msgs and msgs[0].get("type") == "text":
+                    text = (msgs[0].get("text") or {}).get("body", "").strip()
+                    sender_phone = _normalize_phone(msgs[0].get("from", ""))
+                # Status events (delivery, read, failed) have no `messages` key — ignore silently
+        except Exception:
+            pass
 
-    inner = payload.get("payload") or {}
-    text = (inner.get("text") or "").strip()
-    sender = payload.get("sender") or {}
-    sender_phone = _normalize_phone(sender.get("phone", ""))
+    # Shape 1: Legacy
+    if not text and body.get("type") == "message":
+        payload = body.get("payload") or {}
+        if payload.get("type") == "text":
+            inner = payload.get("payload") or {}
+            text = (inner.get("text") or "").strip()
+            sender_phone = _normalize_phone((payload.get("sender") or {}).get("phone", ""))
+
+    if not text or not sender_phone:
+        return {"ok": True, "ignored": "no_text_or_sender"}
 
     accountant = _normalize_phone(ACCOUNTANT_PHONE)
     personal = _normalize_phone(PERSONAL_PHONE)
 
-    # Branch 1: message from accountant → parse "Pay ..."
+    # --- Branch 1: accountant → Pay command ----------------------------------
     if accountant and sender_phone == accountant:
         parsed = _parse_pay_command(text)
         if not parsed:
-            return {"ok": True, "skipped": "not a pay command"}
+            return {"ok": True, "skipped": "not a pay command", "text": text}
         amount, vendor = parsed
 
         approval = WhatsappApprovalRequest(
@@ -719,7 +739,6 @@ async def whatsapp_webhook(request: Request):
 
         approval_dict = approval.model_dump()
         approval_dict["gupshup_send_response"] = send_resp
-        # Serialize datetime for Mongo
         approval_dict["created_at"] = approval_dict["created_at"].isoformat()
         await db.whatsapp_approvals.insert_one(approval_dict)
 
@@ -730,10 +749,9 @@ async def whatsapp_webhook(request: Request):
             "approval_id": approval.id,
         }
 
-    # Branch 2: reply from owner (personal phone) → YES/NO handling
+    # --- Branch 2: owner (personal phone) → YES/NO ---------------------------
     if personal and sender_phone == personal and text.upper().strip() in ("YES", "Y", "NO", "N"):
         decision = "approved" if text.upper().strip() in ("YES", "Y") else "rejected"
-        # Find the newest pending approval
         latest = await db.whatsapp_approvals.find_one(
             {"status": "pending"},
             {"_id": 0},
@@ -749,7 +767,6 @@ async def whatsapp_webhook(request: Request):
                     "responded_at": datetime.now(timezone.utc).isoformat(),
                 }},
             )
-            # Confirmation ping back
             if decision == "approved":
                 ack = f"Got it. Approved: ₹{latest['amount']:g} to {latest['vendor']}. (Execution not wired yet.)"
             else:
@@ -758,7 +775,7 @@ async def whatsapp_webhook(request: Request):
             return {"ok": True, "decision": decision, "approval_id": latest["id"]}
         return {"ok": True, "skipped": "no pending approval"}
 
-    return {"ok": True, "skipped": "sender not allowlisted"}
+    return {"ok": True, "skipped": "sender not allowlisted", "sender": sender_phone, "text": text}
 
 
 @api_router.get("/whatsapp-approvals", response_model=List[WhatsappApprovalRequest])
