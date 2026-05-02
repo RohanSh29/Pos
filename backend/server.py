@@ -646,8 +646,30 @@ class WhatsappApprovalRequest(BaseModel):
     approval_reply_from: Optional[str] = None
     approval_reply_text: Optional[str] = None
     gupshup_send_response: Optional[dict] = None
+    payout_response: Optional[dict] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     responded_at: Optional[datetime] = None
+
+
+# ---- Vendor payout execution (Cashfree Payouts — KYC pending) ----
+
+async def executeCashfreePayout(amount: float, vendor: str) -> dict:
+    """Execute a vendor payout via Cashfree Payouts.
+
+    Currently a DRY-RUN STUB — Cashfree KYC is pending. Wire the real
+    `https://payout-api.cashfree.com/payout/v1/requestTransfer` call here
+    once credentials are in place. Until then this just logs to the server
+    console and returns a mock response so the upstream WhatsApp flow is
+    fully exercised end-to-end.
+    """
+    logger.info("[MOCK PAYOUT TRIGGERED] \u20b9%s to %s", f"{amount:g}", vendor)
+    return {
+        "mode": "dry_run",
+        "ok": True,
+        "amount": amount,
+        "vendor": vendor,
+        "note": "Cashfree API pending KYC — payout was logged only.",
+    }
 
 
 @api_router.get("/whatsapp/config")
@@ -768,13 +790,27 @@ async def whatsapp_webhook(request: Request):
                 }},
             )
             if decision == "approved":
-                ack = f"Got it. Approved: ₹{latest['amount']:g} to {latest['vendor']}. (Execution not wired yet.)"
-                accountant_msg = f"✅ Approved by owner: ₹{latest['amount']:g} to {latest['vendor']}. Proceeding to execute."
+                # Trigger the (mocked) payout. Logs to server console.
+                payout_result = await executeCashfreePayout(latest["amount"], latest["vendor"])
+                await db.whatsapp_approvals.update_one(
+                    {"id": latest["id"]},
+                    {"$set": {"payout_response": payout_result}},
+                )
+                ack = (
+                    f"\u2705 Payment of \u20b9{latest['amount']:g} to {latest['vendor']} "
+                    f"approved and logged. (Dry Run Mode - Cashfree API Pending)"
+                )
+                accountant_msg = (
+                    f"\u2705 The boss has approved the payment of \u20b9{latest['amount']:g} "
+                    f"to {latest['vendor']}."
+                )
             else:
-                ack = f"Cancelled: ₹{latest['amount']:g} to {latest['vendor']}."
-                accountant_msg = f"❌ Rejected by owner: ₹{latest['amount']:g} to {latest['vendor']}. Do not proceed."
+                ack = f"Cancelled: \u20b9{latest['amount']:g} to {latest['vendor']}."
+                accountant_msg = (
+                    f"\u274c Rejected by owner: \u20b9{latest['amount']:g} "
+                    f"to {latest['vendor']}. Do not proceed."
+                )
             await _gupshup_send_text(sender_phone, ack)
-            # Also notify the accountant who raised the request
             if accountant:
                 await _gupshup_send_text(accountant, accountant_msg)
             return {"ok": True, "decision": decision, "approval_id": latest["id"]}
