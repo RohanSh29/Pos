@@ -93,6 +93,7 @@ class Vendor(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     Vendor_Name: str
+    Bank_Name: str = ""
     Account_Number: str
     IFSC_Code: str
     Associated_Entity: Literal['Automantra Pitstop', 'Premium Services']
@@ -102,6 +103,7 @@ class Vendor(BaseModel):
 
 class VendorCreate(BaseModel):
     Vendor_Name: str
+    Bank_Name: str
     Account_Number: str
     IFSC_Code: str
     Associated_Entity: Literal['Automantra Pitstop', 'Premium Services']
@@ -271,10 +273,13 @@ def _normalize_vendor_payload(payload: VendorCreate) -> dict:
     data = payload.model_dump()
     data['IFSC_Code'] = _validate_ifsc(data.get('IFSC_Code', ''))
     data['Vendor_Name'] = data['Vendor_Name'].strip()
+    data['Bank_Name'] = (data.get('Bank_Name') or '').strip()
     data['Account_Number'] = data['Account_Number'].strip()
     data['Vendor_Phone'] = data['Vendor_Phone'].strip()
     if not data['Vendor_Name']:
         raise HTTPException(status_code=400, detail="Vendor name is required")
+    if not data['Bank_Name']:
+        raise HTTPException(status_code=400, detail="Bank name is required")
     if not data['Account_Number']:
         raise HTTPException(status_code=400, detail="Account number is required")
     if not data['Vendor_Phone']:

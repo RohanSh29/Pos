@@ -8,6 +8,7 @@ const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 const emptyForm = {
     Vendor_Name: "",
+    Bank_Name: "",
     Account_Number: "",
     IFSC_Code: "",
     Associated_Entity: ENTITIES[0],
@@ -47,6 +48,7 @@ export default function VendorManagement() {
 
     const validate = () => {
         if (!form.Vendor_Name.trim()) return "Vendor name is required";
+        if (!form.Bank_Name.trim()) return "Bank name is required";
         if (!form.Account_Number.trim()) return "Account number is required";
         if (!/^\d{6,18}$/.test(form.Account_Number.trim()))
             return "Account number must be 6–18 digits";
@@ -62,6 +64,7 @@ export default function VendorManagement() {
         setEditingId(v.id);
         setForm({
             Vendor_Name: v.Vendor_Name,
+            Bank_Name: v.Bank_Name || "",
             Account_Number: v.Account_Number,
             IFSC_Code: v.IFSC_Code,
             Associated_Entity: v.Associated_Entity,
@@ -145,6 +148,17 @@ export default function VendorManagement() {
                                 update("Vendor_Name", e.target.value)
                             }
                             placeholder="Castrol Lubricants Pvt. Ltd."
+                            className={inputCls}
+                        />
+                    </Field>
+                    <Field label="Bank Name">
+                        <input
+                            data-testid="vendor-bank-input"
+                            value={form.Bank_Name}
+                            onChange={(e) =>
+                                update("Bank_Name", e.target.value)
+                            }
+                            placeholder="HDFC Bank"
                             className={inputCls}
                         />
                     </Field>
@@ -256,6 +270,7 @@ export default function VendorManagement() {
                         <thead className="bg-[#121212] text-[10px] uppercase tracking-[0.2em] text-[#8A8A8A]">
                             <tr>
                                 <Th>Vendor</Th>
+                                <Th>Bank</Th>
                                 <Th>Account · IFSC</Th>
                                 <Th>Entity</Th>
                                 <Th>Phone</Th>
@@ -266,7 +281,7 @@ export default function VendorManagement() {
                             {loading && (
                                 <tr>
                                     <td
-                                        colSpan={5}
+                                        colSpan={6}
                                         className="px-6 py-8 text-center text-[10px] uppercase tracking-[0.3em] text-[#555]"
                                     >
                                         Loading…
@@ -276,7 +291,7 @@ export default function VendorManagement() {
                             {!loading && vendors.length === 0 && (
                                 <tr>
                                     <td
-                                        colSpan={5}
+                                        colSpan={6}
                                         className="px-6 py-10 text-center"
                                         data-testid="vendor-empty"
                                     >
