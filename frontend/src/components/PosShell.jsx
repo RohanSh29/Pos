@@ -1,12 +1,13 @@
 import React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ChevronLeft, History, Wrench } from "lucide-react";
+import { ChevronLeft, History, Wrench, ShieldCheck } from "lucide-react";
 
 export default function PosShell({ children }) {
     const location = useLocation();
     const navigate = useNavigate();
     const onIdentity = location.pathname === "/";
     const onHistory = location.pathname === "/history";
+    const onAdmin = location.pathname === "/admin";
 
     return (
         <div className="relative z-10 min-h-[100dvh] w-full flex items-stretch justify-center">
@@ -48,16 +49,28 @@ export default function PosShell({ children }) {
                         </div>
                     </div>
 
-                    <button
-                        data-testid="history-nav-button"
-                        onClick={() => navigate(onHistory ? "/" : "/history")}
-                        className={`h-10 px-4 flex items-center gap-2 border border-white/10 hover:bg-white/5 active:scale-95 transition ${onIdentity ? "hidden" : ""}`}
-                    >
-                        <History className="h-4 w-4 text-[#FF7B00]" />
-                        <span className="text-xs uppercase tracking-[0.25em] font-bold text-white">
-                            {onHistory ? "New" : "Log"}
-                        </span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                        <button
+                            data-testid="admin-nav-button"
+                            onClick={() => navigate(onAdmin ? "/" : "/admin")}
+                            className={`h-10 px-4 flex items-center gap-2 border border-white/10 hover:bg-white/5 active:scale-95 transition ${onIdentity && !onAdmin ? "" : ""}`}
+                        >
+                            <ShieldCheck className="h-4 w-4 text-[#FF7B00]" />
+                            <span className="text-xs uppercase tracking-[0.25em] font-bold text-white">
+                                {onAdmin ? "Exit" : "Admin"}
+                            </span>
+                        </button>
+                        <button
+                            data-testid="history-nav-button"
+                            onClick={() => navigate(onHistory ? "/" : "/history")}
+                            className={`h-10 px-4 flex items-center gap-2 border border-white/10 hover:bg-white/5 active:scale-95 transition ${onIdentity || onAdmin ? "hidden" : ""}`}
+                        >
+                            <History className="h-4 w-4 text-[#FF7B00]" />
+                            <span className="text-xs uppercase tracking-[0.25em] font-bold text-white">
+                                {onHistory ? "New" : "Log"}
+                            </span>
+                        </button>
+                    </div>
                 </header>
 
                 <main className="flex-1 flex flex-col relative">{children}</main>

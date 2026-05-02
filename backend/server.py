@@ -84,6 +84,30 @@ class TransactionStatusUpdate(BaseModel):
     Status: Literal['Pending', 'Completed', 'Failed']
 
 
+# ---- Vendor model ----
+
+IFSC_REGEX = r'^[A-Z]{4}0[A-Z0-9]{6}$'
+
+
+class Vendor(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    Vendor_Name: str
+    Account_Number: str
+    IFSC_Code: str
+    Associated_Entity: Literal['Automantra Pitstop', 'Premium Services']
+    Vendor_Phone: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class VendorCreate(BaseModel):
+    Vendor_Name: str
+    Account_Number: str
+    IFSC_Code: str
+    Associated_Entity: Literal['Automantra Pitstop', 'Premium Services']
+    Vendor_Phone: str
+
+
 # ============ HELPERS ============
 
 def _serialize_for_mongo(doc: dict) -> dict:
@@ -229,6 +253,69 @@ async def transactions_summary():
         "by_entity": by_entity,
         "by_method": by_method,
     }
+
+
+# ---- Vendors ----
+
+import re as _re
+
+
+def _validate_ifsc(code: str) -> str:
+    code = (code or '').strip().upper()
+    if not _re.match(IFSC_REGEX, code):
+        raise HTTPException(status_code=400, detail="Invalid IFSC code (expected format: 4 letters + 0 + 6 alphanumeric, e.g. HDFC0001234)")
+    return code
+
+
+def _normalize_vendor_payload(payload: VendorCreate) -> dict:
+    data = payload.model_dump()
+    data['IFSC_Code'] = _validate_ifsc(data.get('IFSC_Code', ''))
+    data['Vendor_Name'] = data['Vendor_Name'].strip()
+    data['Account_Number'] = data['Account_Number'].strip()
+    data['Vendor_Phone'] = data['Vendor_Phone'].strip()
+    if not data['Vendor_Name']:
+        raise HTTPException(status_code=400, detail="Vendor name is required")
+    if not data['Account_Number']:
+        raise HTTPException(status_code=400, detail="Account number is required")
+    if not data['Vendor_Phone']:
+        raise HTTPException(status_code=400, detail="Vendor phone is required")
+    return data
+
+
+@api_router.post("/vendors", response_model=Vendor)
+async def create_vendor(payload: VendorCreate):
+    data = _normalize_vendor_payload(payload)
+    vendor = Vendor(**data)
+    await db.vendors.insert_one(_serialize_for_mongo(vendor.model_dump()))
+    return vendor
+
+
+@api_router.get("/vendors", response_model=List[Vendor])
+async def list_vendors(associated_entity: Optional[str] = Query(None)):
+    query = {}
+    if associated_entity:
+        query["Associated_Entity"] = associated_entity
+    docs = await db.vendors.find(query, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return [Vendor(**_parse_from_mongo(d)) for d in docs]
+
+
+@api_router.put("/vendors/{vendor_id}", response_model=Vendor)
+async def update_vendor(vendor_id: str, payload: VendorCreate):
+    existing = await db.vendors.find_one({"id": vendor_id}, {"_id": 0})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    data = _normalize_vendor_payload(payload)
+    await db.vendors.update_one({"id": vendor_id}, {"$set": data})
+    merged = {**existing, **data}
+    return Vendor(**_parse_from_mongo(merged))
+
+
+@api_router.delete("/vendors/{vendor_id}")
+async def delete_vendor(vendor_id: str):
+    res = await db.vendors.delete_one({"id": vendor_id})
+    if res.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Vendor not found")
+    return {"ok": True}
 
 
 # ---- Razorpay (optional) ----
