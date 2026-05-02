@@ -561,7 +561,7 @@ GUPSHUP_BOT_PHONE = os.environ.get('GUPSHUP_BOT_PHONE', '').strip()
 PERSONAL_PHONE = os.environ.get('PERSONAL_PHONE', '').strip()
 ACCOUNTANT_PHONE = os.environ.get('ACCOUNTANT_PHONE', '').strip()
 
-GUPSHUP_SEND_URL = "https://api.gupshup.io/sm/api/v1/msg"
+GUPSHUP_SEND_URL = "https://api.gupshup.io/wa/api/v1/msg"
 
 _PAY_RE = _re.compile(
     r'^\s*pay\s+(?:₹|rs\.?\s*|inr\s*)?([\d,]+(?:\.\d+)?)\s+to\s+(.+?)\s*$',
