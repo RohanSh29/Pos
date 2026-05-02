@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Query, Request
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -68,6 +68,7 @@ class Transaction(BaseModel):
     # Razorpay meta (populated if real gateway used)
     razorpay_order_id: Optional[str] = None
     razorpay_payment_id: Optional[str] = None
+    razorpay_qr_id: Optional[str] = None
 
 
 class TransactionCreate(BaseModel):
@@ -287,6 +288,173 @@ async def verify_razorpay(payload: RazorpayVerifyRequest):
             "razorpay_payment_id": payload.razorpay_payment_id,
         }},
     )
+    return {"ok": True}
+
+
+# ---- Razorpay Dynamic UPI QR Code (POS in-app flow) ----
+
+class RazorpayQrRequest(BaseModel):
+    transaction_id: str
+
+
+@api_router.post("/razorpay/qr")
+async def create_razorpay_qr(payload: RazorpayQrRequest):
+    """Create a single-use, fixed-amount UPI QR via Razorpay QR Codes API.
+
+    Reference: https://razorpay.com/docs/api/qr-codes/
+    """
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Razorpay is not configured on this server")
+    doc = await db.transactions.find_one({"id": payload.transaction_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+
+    amount_paise = int(round(float(doc['Amount']) * 100))
+    # close_by must be a unix timestamp in the future; give 15 minutes window
+    close_by = int(datetime.now(timezone.utc).timestamp()) + 15 * 60
+
+    try:
+        qr = razorpay_client.qrcode.create({
+            "type": "upi_qr",
+            "name": f"Automantra · {doc['Business_Entity']}",
+            "usage": "single_use",
+            "fixed_amount": True,
+            "payment_amount": amount_paise,
+            "description": f"POS payment for {doc['Customer_ID']}",
+            "close_by": close_by,
+            "notes": {
+                "transaction_id": payload.transaction_id,
+                "customer_id": doc['Customer_ID'],
+                "business_entity": doc['Business_Entity'],
+            },
+        })
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Razorpay QR create failed: {exc}")
+
+    await db.transactions.update_one(
+        {"id": payload.transaction_id},
+        {"$set": {"razorpay_qr_id": qr.get("id")}},
+    )
+    return {
+        "qr_id": qr.get("id"),
+        "image_url": qr.get("image_url"),
+        "payment_amount": qr.get("payment_amount"),
+        "status": qr.get("status"),
+        "close_by": qr.get("close_by"),
+    }
+
+
+@api_router.get("/razorpay/qr/{qr_id}/status")
+async def get_razorpay_qr_status(qr_id: str):
+    """Poll QR status. Returns paid=True once Razorpay confirms full payment.
+
+    Frontend should poll this every 3s. When paid, the tagged transaction is
+    auto-marked Completed on the backend (idempotent).
+    """
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Razorpay is not configured on this server")
+    try:
+        qr = razorpay_client.qrcode.fetch(qr_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Razorpay QR fetch failed: {exc}")
+
+    payment_amount = int(qr.get("payment_amount") or 0)
+    received = int(qr.get("payments_amount_received") or 0)
+    qr_status = qr.get("status")  # 'active' | 'closed'
+    paid = received >= payment_amount > 0
+
+    tx_doc = await db.transactions.find_one({"razorpay_qr_id": qr_id}, {"_id": 0})
+    if paid and tx_doc and tx_doc.get("Status") != "Completed":
+        # Extract latest payment_id if available
+        payment_id = None
+        try:
+            payments = razorpay_client.qrcode.fetch_all_payments(qr_id)
+            items = payments.get("items") or []
+            if items:
+                payment_id = items[0].get("id")
+        except Exception:
+            pass
+        await db.transactions.update_one(
+            {"razorpay_qr_id": qr_id},
+            {"$set": {
+                "Status": "Completed",
+                "razorpay_payment_id": payment_id,
+            }},
+        )
+        tx_doc["Status"] = "Completed"
+        if payment_id:
+            tx_doc["razorpay_payment_id"] = payment_id
+
+    return {
+        "qr_id": qr_id,
+        "qr_status": qr_status,
+        "paid": paid,
+        "payment_amount": payment_amount,
+        "payments_amount_received": received,
+        "transaction": Transaction(**_parse_from_mongo(tx_doc)).model_dump() if tx_doc else None,
+    }
+
+
+@api_router.post("/razorpay/qr/{qr_id}/close")
+async def close_razorpay_qr(qr_id: str):
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Razorpay is not configured on this server")
+    try:
+        razorpay_client.qrcode.close(qr_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Razorpay QR close failed: {exc}")
+    # Mark tagged transaction Failed if still pending
+    tx_doc = await db.transactions.find_one({"razorpay_qr_id": qr_id}, {"_id": 0})
+    if tx_doc and tx_doc.get("Status") == "Pending":
+        await db.transactions.update_one(
+            {"razorpay_qr_id": qr_id},
+            {"$set": {"Status": "Failed"}},
+        )
+    return {"ok": True}
+
+
+# ---- Razorpay webhook (more reliable than polling in production) ----
+
+@api_router.post("/razorpay/webhook")
+async def razorpay_webhook(request: Request):
+    """Receives `qr_code.credited` events from Razorpay and marks the matching
+    transaction Completed. Configure the webhook URL in the Razorpay Dashboard
+    with event `qr_code.credited` (and optionally `payment.captured`).
+    """
+    if not razorpay_client:
+        raise HTTPException(status_code=503, detail="Razorpay is not configured on this server")
+    payload_bytes = await request.body()
+    signature = request.headers.get("X-Razorpay-Signature", "")
+    webhook_secret = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+    if webhook_secret:
+        try:
+            razorpay_client.utility.verify_webhook_signature(
+                payload_bytes.decode(), signature, webhook_secret,
+            )
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid webhook signature")
+
+    import json as _json
+    try:
+        event = _json.loads(payload_bytes.decode())
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid payload")
+
+    event_type = event.get("event", "")
+    if event_type in ("qr_code.credited", "payment.captured"):
+        qr_entity = (event.get("payload") or {}).get("qr_code", {}).get("entity") or {}
+        payment_entity = (event.get("payload") or {}).get("payment", {}).get("entity") or {}
+        qr_id = qr_entity.get("id") or payment_entity.get("notes", {}).get("qr_id")
+        if qr_id:
+            tx_doc = await db.transactions.find_one({"razorpay_qr_id": qr_id}, {"_id": 0})
+            if tx_doc:
+                await db.transactions.update_one(
+                    {"razorpay_qr_id": qr_id},
+                    {"$set": {
+                        "Status": "Completed",
+                        "razorpay_payment_id": payment_entity.get("id"),
+                    }},
+                )
     return {"ok": True}
 
 

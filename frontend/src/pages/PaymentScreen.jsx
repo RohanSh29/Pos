@@ -12,11 +12,11 @@ import {
     completeTransaction,
     updateTransactionStatus,
     getConfig,
-    createRazorpayOrder,
-    verifyRazorpay,
+    createRazorpayQr,
 } from "@/lib/api";
 import SplitPaymentDialog from "@/components/SplitPaymentDialog";
 import SuccessDialog from "@/components/SuccessDialog";
+import QrPaymentDialog from "@/components/QrPaymentDialog";
 
 const ENTITIES = ["Automantra Pitstop", "Premium Services"];
 
@@ -50,28 +50,16 @@ export default function PaymentScreen() {
     const [entity, setEntity] = useState(ENTITIES[0]);
     const [amountStr, setAmountStr] = useState("0");
     const [razorpayEnabled, setRazorpayEnabled] = useState(false);
-    const [razorpayKey, setRazorpayKey] = useState(null);
     const [processing, setProcessing] = useState(false);
     const [splitOpen, setSplitOpen] = useState(false);
     const [success, setSuccess] = useState(null);
+    const [qr, setQr] = useState(null); // { qr_id, image_url, payment_amount, tx_id }
 
     useEffect(() => {
         getConfig()
-            .then((c) => {
-                setRazorpayEnabled(!!c.razorpay_enabled);
-                setRazorpayKey(c.razorpay_key_id || null);
-            })
+            .then((c) => setRazorpayEnabled(!!c.razorpay_enabled))
             .catch(() => {});
     }, []);
-
-    useEffect(() => {
-        if (razorpayEnabled && !window.Razorpay) {
-            const s = document.createElement("script");
-            s.src = "https://checkout.razorpay.com/v1/checkout.js";
-            s.async = true;
-            document.body.appendChild(s);
-        }
-    }, [razorpayEnabled]);
 
     const amountNum = useMemo(() => {
         const parsed = parseFloat(amountStr || "0");
@@ -137,38 +125,26 @@ export default function PaymentScreen() {
         try {
             const tx = await recordTransaction("UPI");
 
-            if (razorpayEnabled && window.Razorpay) {
-                const order = await createRazorpayOrder(tx.id);
-                const rzp = new window.Razorpay({
-                    key: order.key_id || razorpayKey,
-                    amount: order.amount,
-                    currency: order.currency,
-                    order_id: order.order_id,
-                    name: entity,
-                    description: `Customer ${customerId}`,
-                    theme: { color: "#FF7B00" },
-                    method: { upi: true },
-                    handler: async (resp) => {
-                        try {
-                            await verifyRazorpay({
-                                transaction_id: tx.id,
-                                razorpay_order_id: resp.razorpay_order_id,
-                                razorpay_payment_id: resp.razorpay_payment_id,
-                                razorpay_signature: resp.razorpay_signature,
-                            });
-                            setSuccess({ ...tx, Status: "Completed" });
-                        } catch (err) {
-                            toast.error("Payment verification failed");
-                        }
-                    },
-                    modal: {
-                        ondismiss: async () => {
-                            await updateTransactionStatus(tx.id, "Failed");
-                        },
-                    },
-                });
-                rzp.open();
+            if (razorpayEnabled) {
+                // Real flow: create a dynamic UPI QR; dialog will poll status every 3s.
+                try {
+                    const qrResp = await createRazorpayQr(tx.id);
+                    setQr({ ...qrResp, tx });
+                } catch (err) {
+                    const detail = err?.response?.data?.detail || "";
+                    // QR Codes feature needs to be activated on the Razorpay merchant account.
+                    if (/not found on the server/i.test(detail) || err?.response?.status === 502) {
+                        toast.error(
+                            "Razorpay QR Codes API isn't enabled on this merchant account. Enable it from Dashboard → Payments → QR Codes (or contact Razorpay support).",
+                            { duration: 6000 },
+                        );
+                    } else {
+                        toast.error(detail || "Failed to create Razorpay QR");
+                    }
+                    await updateTransactionStatus(tx.id, "Failed");
+                }
             } else {
+                // Mock mode — auto-complete
                 await completeTransaction(tx.id);
                 setSuccess({ ...tx, Status: "Completed" });
             }
@@ -177,6 +153,15 @@ export default function PaymentScreen() {
         } finally {
             setProcessing(false);
         }
+    };
+
+    const onQrPaid = (tx) => {
+        setQr(null);
+        setSuccess(tx || { Customer_ID: customerId, Business_Entity: entity, Amount: amountNum, Payment_Method: "UPI", Status: "Completed", Timestamp: new Date().toISOString() });
+    };
+
+    const onQrClosed = async () => {
+        setQr(null);
     };
 
     const handleSplit = () => {
@@ -383,6 +368,15 @@ export default function PaymentScreen() {
                 onClose={() => setSplitOpen(false)}
                 onConfirm={onSplitConfirm}
             />
+            {qr && (
+                <QrPaymentDialog
+                    qr={qr}
+                    amount={amountNum}
+                    customerId={customerId}
+                    onPaid={onQrPaid}
+                    onClose={onQrClosed}
+                />
+            )}
             <SuccessDialog tx={success} onClose={resetForNext} />
         </section>
     );

@@ -38,3 +38,12 @@ export const createRazorpayOrder = (transactionId) =>
 
 export const verifyRazorpay = (payload) =>
     api.post("/razorpay/verify", payload).then((r) => r.data);
+
+export const createRazorpayQr = (transactionId) =>
+    api.post("/razorpay/qr", { transaction_id: transactionId }).then((r) => r.data);
+
+export const fetchRazorpayQrStatus = (qrId) =>
+    api.get(`/razorpay/qr/${qrId}/status`).then((r) => r.data);
+
+export const closeRazorpayQr = (qrId) =>
+    api.post(`/razorpay/qr/${qrId}/close`).then((r) => r.data);
