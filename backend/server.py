@@ -769,9 +769,14 @@ async def whatsapp_webhook(request: Request):
             )
             if decision == "approved":
                 ack = f"Got it. Approved: ₹{latest['amount']:g} to {latest['vendor']}. (Execution not wired yet.)"
+                accountant_msg = f"✅ Approved by owner: ₹{latest['amount']:g} to {latest['vendor']}. Proceeding to execute."
             else:
                 ack = f"Cancelled: ₹{latest['amount']:g} to {latest['vendor']}."
+                accountant_msg = f"❌ Rejected by owner: ₹{latest['amount']:g} to {latest['vendor']}. Do not proceed."
             await _gupshup_send_text(sender_phone, ack)
+            # Also notify the accountant who raised the request
+            if accountant:
+                await _gupshup_send_text(accountant, accountant_msg)
             return {"ok": True, "decision": decision, "approval_id": latest["id"]}
         return {"ok": True, "skipped": "no pending approval"}
 
